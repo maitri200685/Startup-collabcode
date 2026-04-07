@@ -481,29 +481,52 @@ app.post("/api/invitations/:id/reject", auth, async (req, res) => {
   ok(res, { message: "Invitation rejected" });
 });
 
-app.post("/api/workspaces/join", auth, async (req, res) => {
-  const { workspaceId } = req.body;
-  if (!workspaceId) return fail(res, "Workspace ID is required");
+app.post("/api/join-workspace", auth, async (req, res) => {
+  const { workspace_id, user_id } = req.body;
+  const effectiveUserId = user_id || req.user.sub;
+  console.log(`[Join Workspace Request] workspace_id: ${workspace_id}, user_id: ${effectiveUserId}`);
+
+  if (!workspace_id) {
+    return res.status(400).json({ success: false, message: "Workspace ID is required" });
+  }
+
+  // Basic UUID format validation
+  const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  if (!uuidRegex.test(workspace_id)) {
+    return res.status(400).json({ success: false, message: "Invalid workspace ID" });
+  }
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     
     // Check if workspace exists
-    const { rows: wsRows } = await client.query("SELECT id FROM rooms WHERE id = $1", [workspaceId]);
-    if (!wsRows[0]) throw new Error("Workspace not found");
+    const { rows: wsRows } = await client.query("SELECT id FROM rooms WHERE id = $1", [workspace_id]);
+    if (!wsRows[0]) {
+      return res.status(404).json({ success: false, message: "Workspace not found" });
+    }
 
-    // Add user as member (EDITOR by default for now)
-    await client.query(
-      "INSERT INTO room_members (room_id, user_id, role) VALUES ($1, $2, 'EDITOR') ON CONFLICT DO NOTHING",
-      [workspaceId, req.user.sub]
+    // Check if user is already a member
+    const { rows: memberRows } = await client.query(
+      "SELECT role FROM room_members WHERE room_id = $1 AND user_id = $2",
+      [workspace_id, effectiveUserId]
     );
 
+    if (memberRows.length === 0) {
+      // Add user as member (EDITOR by default)
+      await client.query(
+        "INSERT INTO room_members (room_id, user_id, role) VALUES ($1, $2, 'EDITOR')",
+        [workspace_id, effectiveUserId]
+      );
+    }
+
     await client.query("COMMIT");
-    ok(res, { message: "Joined workspace successfully", workspaceId });
+    console.log(`[Join Workspace Success] workspace_id: ${workspace_id}, user_id: ${effectiveUserId}`);
+    return res.json({ success: true, workspace_id });
   } catch (err) {
     await client.query("ROLLBACK");
-    fail(res, err.message);
+    console.error(`[Join Workspace Error] ${err.message}`);
+    return res.status(500).json({ success: false, message: "Server error" });
   } finally {
     client.release();
   }
@@ -780,6 +803,50 @@ app.get("/api/workspaces/:id/git/status", auth, async (req, res) => {
   const { rows } = await pool.query("SELECT * FROM project_files WHERE room_id = $1", [req.params.id]);
   const status = await runGitCommand(req.params.id, rows, 'git status --porcelain');
   res.json({ status });
+});
+
+// ─────────────────────────────────────────────
+// Join Workspace Route
+// ─────────────────────────────────────────────
+app.post("/join-workspace", async (req, res) => {
+  console.log("JOIN WORKSPACE API HIT", req.body);
+  const { workspace_id, user_id } = req.body;
+
+  if (!workspace_id) {
+    return res.status(400).json({ success: false, message: "Workspace ID is required" });
+  }
+
+  // Basic UUID format validation
+  const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  if (!uuidRegex.test(workspace_id)) {
+    return res.status(400).json({ success: false, message: "Invalid workspace ID format" });
+  }
+
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows: wsRows } = await client.query("SELECT id FROM rooms WHERE id = $1", [workspace_id]);
+      if (!wsRows[0]) {
+        return res.status(404).json({ success: false, message: "Workspace not found" });
+      }
+
+      const effectiveUserId = user_id || 'anonymous';
+      if (effectiveUserId !== 'anonymous') {
+        await client.query(
+          "INSERT INTO room_members (room_id, user_id, role) VALUES ($1, $2, 'EDITOR') ON CONFLICT DO NOTHING",
+          [workspace_id, effectiveUserId]
+        );
+      }
+      await client.query("COMMIT");
+      return res.json({ success: true, workspace_id: workspace_id });
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error("Join Workspace Error:", err);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
 });
 
 app.use("/api", (req, res) => res.status(404).json({ success: false, error: "Route not found" }));

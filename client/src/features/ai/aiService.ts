@@ -1,4 +1,4 @@
-const API_URL = '/api/ai';
+const API_URL = 'http://localhost:5000/api/ai';
 
 export const aiService = {
   ask: async (action: string, context: any) => {

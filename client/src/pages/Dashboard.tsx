@@ -136,17 +136,30 @@ export default function Dashboard() {
 
   const handleJoinById = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!joinWorkspaceId.trim()) return;
+    const cleanId = joinWorkspaceId.trim();
+    if (!cleanId) return;
+    
+    // Basic UUID format validation
+    const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+    if (!uuidRegex.test(cleanId)) {
+      toast({ variant: "destructive", title: "Invalid Format", description: "Please enter a valid Workspace ID (UUID format)." });
+      return;
+    }
+
     setJoining(true);
     try {
-      await api.workspaces.join(joinWorkspaceId.trim());
-      toast({ title: "Success! 🎉", description: "You have joined the workspace." });
-      setJoinOpen(false);
-      setJoinWorkspaceId("");
-      fetchWorkspaces();
-      navigate(`/workspace/${joinWorkspaceId.trim()}`);
+      const result = await api.workspaces.join(cleanId, user?.id);
+      if (result?.success) {
+        toast({ title: "Joined workspace successfully" });
+        setJoinOpen(false);
+        setJoinWorkspaceId("");
+        fetchWorkspaces();
+        navigate(`/workspace/${cleanId}`);
+      } else {
+        throw new Error(result?.message || "Invalid or non-existing Workspace ID");
+      }
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Join Failed", description: error.message || "Invalid workspace ID" });
+      toast({ variant: "destructive", title: "Join Failed", description: error.message || "Invalid or non-existing Workspace ID" });
     } finally {
       setJoining(false);
     }

@@ -1,4 +1,4 @@
-const API_URL = (import.meta as any).env?.VITE_API_URL || (import.meta as any).env?.VITE_API_BASE || "http://localhost:3001/api";
+const API_URL = (import.meta as any).env?.VITE_API_URL || (import.meta as any).env?.VITE_API_BASE || "http://localhost:5000/api";
 
 const getToken = () => localStorage.getItem("token");
 const authHeader = () => ({ Authorization: `Bearer ${getToken()}` });
@@ -78,12 +78,25 @@ export const api = {
         headers: authHeader(),
       });
     },
-    join: async (workspaceId: string) => {
-      return safeFetch(`${API_URL}/workspaces/join`, {
+    join: async (workspaceId: string, userId?: string) => {
+      console.log(`[Frontend API Call] Join Workspace ID: ${workspaceId}`);
+      // Using port 5000 and direct root route as requested to avoid "Unexpected token <" error
+      const response = await fetch(`http://localhost:5000/join-workspace`, {
         method: "POST",
-        headers: jsonHeaders(),
-        body: JSON.stringify({ workspaceId }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspace_id: workspaceId, user_id: userId }),
       });
+      
+      const contentType = response.headers.get("content-type");
+      if (!contentType || !contentType.includes("application/json")) {
+        const text = await response.text();
+        console.error("Non-JSON response received:", text.substring(0, 100));
+        throw new Error("Server returned an invalid response. Expected JSON but got HTML. Ensure the backend is running on port 5000.");
+      }
+
+      const data = await response.json();
+      console.log(`[Frontend API Response]`, data);
+      return data;
     },
     invite: async (workspaceId: string, email: string, role: string = "EDITOR") => {
       return safeFetch(`${API_URL}/workspaces/${workspaceId}/invite`, {
@@ -279,8 +292,8 @@ export const api = {
 // Use this to listen for file_created / file_deleted / file_renamed events.
 const WS_BASE = (import.meta as any).env?.VITE_WS_URL ||
   (window.location.hostname === 'localhost'
-    ? 'ws://localhost:3001'
-    : `wss://${window.location.hostname}:3001`);
+    ? 'ws://localhost:5000'
+    : `wss://${window.location.hostname}:5000`);
 
 export function openWorkspaceSocket(
   workspaceId: string,
